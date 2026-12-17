@@ -1,18 +1,115 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Song Request Dashboard</title><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<style>body{font-family:Arial;max-width:900px;margin:auto;padding:24px;background:#111;color:#fff}input{width:100%;box-sizing:border-box;padding:12px;margin:7px 0;background:#1d1d1d;color:#fff;border:1px solid #444;border-radius:10px}button{padding:9px 14px;border:0;border-radius:9px;margin-right:6px}.card{padding:16px 0;border-bottom:1px solid #333}.muted{color:#aaa}.custom{color:#ffd166;font-weight:700}.hidden{display:none}</style></head><body>
+<style>
+*{box-sizing:border-box}body{font-family:Arial,sans-serif;max-width:900px;margin:auto;padding:24px;background:#111;color:#fff}
+input{width:100%;padding:12px;margin:7px 0;background:#1d1d1d;color:#fff;border:1px solid #444;border-radius:10px}
+button{padding:11px 14px;border:0;border-radius:9px;font:inherit;font-weight:bold;cursor:pointer;color:#111;background:#ddd}
+button:disabled{opacity:.55;cursor:wait}button:focus-visible,summary:focus-visible{outline:2px solid #ffd166;outline-offset:3px}
+h1{font-size:clamp(1.6rem,5vw,2.2rem)}h2{font-size:1.3rem;margin:0}
+.toolbar,.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.toolbar{margin-bottom:16px}
+.card{padding:16px 0;border-bottom:1px solid #333;overflow-wrap:anywhere}.card:last-child{border-bottom:0}
+.song-title{font-size:1.08rem;font-weight:700}.muted{color:#b8b8b8;font-size:.9rem;line-height:1.5;margin:5px 0}
+.custom{color:#ffd166;font-weight:700}.hidden{display:none!important}.played{background:#b4e6be}.secondary{background:#343434;color:#fff}
+.panel{background:#181818;border:1px solid #333;border-radius:12px;padding:16px;margin:16px 0}
+summary{cursor:pointer;font-size:1.15rem;font-weight:bold;padding:2px 0}
+.notice{color:#ffd166;margin:10px 0;min-height:1.2em}.empty{color:#aaa;font-size:.95rem;margin:16px 0 4px}
+@media(max-width:480px){body{padding:16px}.panel{padding:12px}.actions button{flex:1}}
+</style></head><body>
 <h1>🎸 Song Request Dashboard</h1>
-<section id="login"><input id="email" placeholder="Email"><input id="password" type="password" placeholder="Password"><button onclick="signin()">Sign in</button><div id="loginMsg"></div></section>
-<section id="dash" class="hidden"><button onclick="signout()">Sign out</button><button onclick="loadReq()">Refresh</button><h2>Requests</h2><div id="requests"></div></section>
+<section id="login"><form id="loginForm"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required><button id="signInBtn" type="submit">Sign in</button><div id="loginMsg" class="notice" role="status"></div></form></section>
+<section id="dash" class="hidden">
+<div class="toolbar"><button id="refreshBtn">Refresh</button><button id="signOutBtn" class="secondary">Sign out</button></div>
+<div id="today" class="muted"></div><div id="dashMsg" class="notice" role="status" aria-live="polite"></div>
+<section class="panel" aria-labelledby="activeHeading"><h2 id="activeHeading">Active requests <span id="activeCount"></span></h2><div id="activeRequests"><p class="empty">Loading requests…</p></div></section>
+<details class="panel" id="playedPanel"><summary>Played history <span id="playedCount"></span></summary><div id="playedRequests"></div></details>
+<details class="panel" id="skippedPanel"><summary>Skipped requests <span id="skippedCount"></span></summary><div id="skippedRequests"></div></details>
+</section>
 <script>
 const client=supabase.createClient("https://uzqaqzzzgjgjkhlgggvi.supabase.co","sb_publishable_YpXBQjPwts2oAZEgvCuQOg_VZvhGSSV");
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
-async function signin(){let{error}=await client.auth.signInWithPassword({email:email.value.trim(),password:password.value});loginMsg.textContent=error?error.message:'';if(!error)show()}
-async function signout(){await client.auth.signOut();dash.classList.add('hidden');login.classList.remove('hidden')}
-async function show(){login.classList.add('hidden');dash.classList.remove('hidden');loadReq()}
-async function loadReq(){let{data,error}=await client.from('requests').select('id,requester_name,status,created_at,custom_request,songs(title,artist)').order('created_at',{ascending:false});
-if(error)return requests.textContent=error.message;requests.innerHTML=(data||[]).map(r=>`<div class="card"><div><b>${esc(r.requester_name)} — ${r.custom_request?'CUSTOM REQUEST':esc(r.songs?.title||'Unknown song')}</b></div>${r.custom_request?'<div class="custom">'+esc(r.custom_request)+'</div>':''}<div class="muted">${new Date(r.created_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})} · ${r.status}</div><div><button onclick="statusSet(${r.id},'played')">Played</button><button onclick="statusSet(${r.id},'skipped')">Skip</button><button onclick="statusSet(${r.id},'new')">Reset</button></div></div>`).join('')||'<p>No requests yet.</p>'}
-async function statusSet(id,s){await client.from('requests').update({status:s}).eq('id',id);loadReq()}
-(async()=>{let{data}=await client.auth.getSession();if(data.session)show()})();
+const $=id=>document.getElementById(id);
+const dateTimeFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+const dateFormat=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'long',month:'long',day:'numeric',year:'numeric'});
+function requestDate(value){const date=new Date(value);return value&&!Number.isNaN(date.getTime())?dateTimeFormat.format(date):'Date unavailable'}
+function element(tag, className, text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node}
+function message(text){$('dashMsg').textContent=text}
+let busy=false;
+let generation=0;
+function setBusy(value){busy=value;$('refreshBtn').disabled=value;$('signOutBtn').disabled=value;document.querySelectorAll('#dash .actions button').forEach(button=>button.disabled=value)}
+async function signin(event){
+  event.preventDefault();$('signInBtn').disabled=true;$('loginMsg').textContent='';
+  try{const {error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});if(error)throw error;$('password').value='';await show()}
+  catch(error){$('loginMsg').textContent=error.message||'Could not sign in.'}
+  finally{$('signInBtn').disabled=false}
+}
+async function signout(){
+  if(busy)return;setBusy(true);
+  try{const {error}=await client.auth.signOut();if(error)throw error;generation++;$('dash').classList.add('hidden');$('login').classList.remove('hidden');$('activeRequests').replaceChildren();$('playedRequests').replaceChildren();$('skippedRequests').replaceChildren();['activeCount','playedCount','skippedCount'].forEach(id=>$(id).textContent='');$('playedPanel').open=false;$('skippedPanel').open=false;message('')}
+  catch(error){message('Could not sign out: '+error.message)}
+  finally{setBusy(false)}
+}
+async function show(){$('login').classList.add('hidden');$('dash').classList.remove('hidden');await loadReq()}
+async function fetchRequests(kind){
+  const rows=[];const pageSize=500;
+  for(let start=0;;start+=pageSize){
+    let query=client.from('requests').select('id,requester_name,status,created_at,custom_request,songs(title,artist)');
+    if(kind==='active')query=query.or('status.eq.new,status.is.null');else query=query.eq('status',kind);
+    const {data,error}=await query.order('created_at',{ascending:kind==='active'}).order('id',{ascending:kind==='active'}).range(start,start+pageSize-1);
+    if(error)throw error;
+    rows.push(...(data||[]));if(!data||data.length<pageSize)return rows;
+  }
+}
+function action(label, style, row, target){
+  const button=element('button',style,label);button.type='button';button.disabled=busy;
+  button.addEventListener('click',()=>statusSet(row,target));return button
+}
+function renderList(containerId,countId,rows,kind){
+  const container=$(containerId);$(countId).textContent='('+rows.length+')';container.replaceChildren();
+  if(!rows.length){container.append(element('p','empty',kind==='active'?'No pending requests.':kind==='played'?'No played songs yet.':'No skipped requests.'));return}
+  for(const row of rows){
+    const card=element('article','card');
+    const title=row.custom_request||row.songs?.title||'Unknown song';
+    card.append(element('div','song-title'+(row.custom_request?' custom':''),title));
+    if(!row.custom_request&&row.songs?.artist)card.append(element('div','muted',row.songs.artist));
+    card.append(element('div','muted','Requested by '+(row.requester_name||'Unknown')+' · '+requestDate(row.created_at)));
+    const actions=element('div','actions');
+    if(kind==='active'){actions.append(action('Mark as Played','played',row,'played'),action('Skip','secondary',row,'skipped'))}
+    else{actions.append(action('Return to Queue','secondary',row,'new'))}
+    card.append(actions);container.append(card);
+  }
+}
+async function refreshLists(){
+  const token=++generation;
+  const [active,played,skipped]=await Promise.all([fetchRequests('active'),fetchRequests('played'),fetchRequests('skipped')]);
+  if(token!==generation)return;
+  $('today').textContent=dateFormat.format(new Date());
+  renderList('activeRequests','activeCount',active,'active');
+  renderList('playedRequests','playedCount',played,'played');
+  renderList('skippedRequests','skippedCount',skipped,'skipped');
+}
+async function loadReq(){
+  if(busy)return;setBusy(true);message('Loading requests…');
+  try{await refreshLists();message('')}
+  catch(error){message('Could not load requests: '+error.message+' — tap Refresh to retry.')}
+  finally{setBusy(false)}
+}
+async function statusSet(row,target){
+  if(busy)return;
+  if(target==='played'&&!window.confirm('Confirm this song has been played?'))return;
+  setBusy(true);message('Saving…');let saved=false;
+  try{
+    let query=client.from('requests').update({status:target}).eq('id',row.id);
+    query=row.status==null?query.is('status',null):query.eq('status',row.status);
+    const {data,error}=await query.select('id');
+    if(error)throw error;
+    if(!data||data.length!==1)throw new Error('Request changed or could not be updated. Refresh and try again.');
+    saved=true;await refreshLists();
+    message(target==='played'?'Song moved to played history.':target==='skipped'?'Request skipped.':'Request returned to the active queue.');
+  }catch(error){message(saved?'Status saved, but the list could not refresh. Tap Refresh.':'Could not save status: '+error.message)}
+  finally{setBusy(false)}
+}
+$('loginForm').addEventListener('submit',signin);
+$('signOutBtn').addEventListener('click',signout);
+$('refreshBtn').addEventListener('click',loadReq);
+(async()=>{try{const {data,error}=await client.auth.getSession();if(error)throw error;if(data.session)await show()}catch(error){$('loginMsg').textContent=error.message||'Could not restore session.'}})();
 </script></body></html>
